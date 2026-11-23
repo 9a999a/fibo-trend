@@ -1,0 +1,756 @@
+//@version=6
+// BTC-ALL = BTC-UP + BTC-DOWN + RSI in one indicator.
+// Calculation timeframe: 13 minutes.
+// The RSI is drawn in this indicator's pane; the fibs, lines and table are drawn on the price chart.
+indicator("BTC-ALL", shorttitle="BTC-ALL", overlay=false, max_bars_back=5000, max_lines_count=300, max_labels_count=300)
+
+// Everything is calculated on the 13-minute timeframe (default, changeable)
+TF = input.timeframe("13", "Calculation timeframe")
+if timeframe.in_seconds() > timeframe.in_seconds(TF)
+    runtime.error("BTC-ALL: use a chart timeframe equal to or lower than the calculation timeframe (13 minutes).")
+
+// ————————————————————————————————————————————————————————————
+// Inputs
+// ————————————————————————————————————————————————————————————
+abumalak_len = input.int(99, "Trend Length")
+abumalak_src = input.source(close, "Trend Source")
+ma_length    = input.int(50, "Angle EMA Length")
+atr_period   = input.int(14, "ATR Period for Angle")
+label_offset = input.int(5, "Angle Label Offset")
+red_lookback = input.int(720, "Red Line Angle Lookback (candles)", minval=720)
+
+fibColU = input.color(color.green, "Fibo color (uptrend)", group="Fibo")
+fibColD = input.color(color.red, "Fibo color (downtrend)", group="Fibo")
+angThr   = input.float(3.0, "Min orange angle to confirm a slope change (°)", minval=0, step=0.5, group="Fibo")
+confBars = input.int(2, "Candles to confirm the slope change", minval=1, group="Fibo")
+stopOff  = input.float(1.0, "Stop offset beyond level 1 (price)", minval=0, group="Fibo")
+swLen   = input.int(50, "Swing length (same as Swing H/L 'External length')", minval=3, group="Fibo",
+     tooltip="Use the same number as in the Swing H/L indicator so the قمة / قاع match.")
+rsiLen  = input.int(14, "RSI length (break must be confirmed by RSI too)", minval=2, group="Fibo",
+     tooltip="The breakout / breakdown counts only if RSI also closes beyond its value at the قمة / قاع.")
+hideLvl = input.float(1.6, "Remove the fib when price reaches level - (target)", minval=0.1, step=0.1, group="Fibo",
+     tooltip="1.6 = the fib is removed once price reaches -1.6 (trade finished). Use 1.1 to remove it at -1.1.")
+matchTol = input.int(2, "قاع: price low within ± candles of the RSI low", minval=0, group="Fibo")
+rsiPiv  = input.int(5, "قاع from RSI: swing candles each side", minval=1, group="Fibo",
+     tooltip="The قاع is the last RSI swing low (RSI pivot).")
+showPH  = input.bool(true, "Show previous high line", group="Fibo")
+showAng = input.bool(false, "Show angle number from the low", group="Fibo")
+
+
+
+// ————————————————————————————————————————————————————————————
+// RSI pane (this indicator's own pane)
+// ————————————————————————————————————————————————————————————
+rs_len    = input.int(14, "RSI length", minval = 2, group = "RSI pane")
+rs_style  = input.string("أعمدة", "Display (same names as the chart types)", options = ["شموع", "شموع مفرغة", "أعمدة", "خط", "خط متدرج", "مساحة", "الأعمدة"], group = "RSI pane")
+rs_upCol  = input.color(color.teal, "Up color", group = "RSI pane")
+rs_dnCol  = input.color(color.red, "Down color", group = "RSI pane")
+rs_lnCol  = input.color(color.blue, "Line color", group = "RSI pane")
+rs_lvls   = input.bool(false, "Show 70 / 50 / 30 lines", group = "RSI pane")
+
+rs   = ta.rsi(close, rs_len)
+rsHi = ta.rsi(high, rs_len)
+rsLo = ta.rsi(low, rs_len)
+rsO  = nz(rs[1], rs)
+rsC  = rs
+rsH  = math.max(rsO, rsC, nz(rsHi, rsC))
+rsL  = math.min(rsO, rsC, nz(rsLo, rsC))
+rsUp = rsC >= rsO
+rsCol = rsUp ? rs_upCol : rs_dnCol
+
+plot(rs_style == "خط" ? rs : na, "RSI line", color = rs_lnCol, linewidth = 2, display = display.pane)
+plot(rs_style == "خط متدرج" ? rs : na, "RSI step line", color = rs_lnCol, linewidth = 2, style = plot.style_stepline, display = display.pane)
+plot(rs_style == "مساحة" ? rs : na, "RSI area", color = color.new(rs_lnCol, 70), linewidth = 2, style = plot.style_area, histbase = 0, display = display.pane)
+rsIsC = rs_style == "شموع"
+plotcandle(rsIsC ? rsO : na, rsIsC ? rsH : na, rsIsC ? rsL : na, rsIsC ? rsC : na, "RSI candles", color = rsCol, wickcolor = rsCol, bordercolor = rsCol, display = display.pane)
+rsIsH = rs_style == "شموع مفرغة"
+plotcandle(rsIsH ? rsO : na, rsIsH ? rsH : na, rsIsH ? rsL : na, rsIsH ? rsC : na, "RSI hollow candles", color = rsUp ? color.new(rs_upCol, 100) : rs_dnCol, wickcolor = rsCol, bordercolor = rsCol, display = display.pane)
+rsIsB = rs_style == "أعمدة"
+plotbar(rsIsB ? rsO : na, rsIsB ? rsH : na, rsIsB ? rsL : na, rsIsB ? rsC : na, "RSI bars", color = rsCol, display = display.pane)
+plot(rs_style == "الأعمدة" ? rs : na, "RSI columns", color = rsCol, style = plot.style_columns, histbase = 0, display = display.pane)
+hline(70, "70", color = rs_lvls ? color.new(color.gray, 40) : color.new(color.gray, 100), linestyle = hline.style_dashed)
+hline(50, "50", color = rs_lvls ? color.new(color.gray, 60) : color.new(color.gray, 100), linestyle = hline.style_dotted)
+hline(30, "30", color = rs_lvls ? color.new(color.gray, 40) : color.new(color.gray, 100), linestyle = hline.style_dashed)
+
+// ————————————————————————————————————————————————————————————
+// Angle functions
+// ————————————————————————————————————————————————————————————
+// Orange: change of 1 candle / ATR (original)
+f_calculateAngle(source, atr_val) =>
+    vertical_change = source - source[1]
+    normalized_change = atr_val > 0 ? vertical_change / atr_val : 0
+    math.atan(normalized_change) * 180 / math.pi
+
+// Red: average change per candle over N candles / ATR
+f_calculateAngleN(source, n, atr_val) =>
+    avg_change = (source - source[n]) / n
+    normalized_change = atr_val > 0 ? avg_change / atr_val : 0
+    math.atan(normalized_change) * 180 / math.pi
+
+// Angle colors (same scale as "angle bar colors [LM]")
+f_lmColor(a) =>
+    a >= 80 ? color.lime : a >= 20 ? color.green : a >= 0 ? color.orange : a >= -20 ? color.purple : a < -70 ? color.maroon : color.red
+
+// ————————————————————————————————————————————————————————————
+// Engine (runs on 15m)
+// ————————————————————————————————————————————————————————————
+// breakout / breakdown = two candles in a row of the same colour, both closing beyond the level
+up2(float lvl) => close > lvl and close > open and close[1] > lvl and close[1] > open[1]
+dn2(float lvl) => close < lvl and close < open and close[1] < lvl and close[1] < open[1]
+
+// offset of the latest RSI low before the current bar (lower than every newer candle up to now
+// and not lower-than by the piv candles before it); falls back to the lowest RSI in the range
+f_lastRsiLow(float r, int n, int piv) =>
+    int   found = na
+    int   lowK  = 0
+    float lowV  = r
+    float minR  = r
+    for k = 1 to math.max(1, math.min(n, 4000))
+        if r[k] < lowV
+            lowV := r[k]
+            lowK := k
+        bool ok = r[k] < minR
+        if ok
+            for j = 1 to piv
+                if r[k + j] < r[k]
+                    ok := false
+                    break
+        if ok
+            found := k
+            break
+        minR := math.min(minR, r[k])
+    nz(found, lowK)
+
+f_engineU() =>
+    // 1. abumalak Adaptive Trend (unchanged)
+    var float trend_line = na
+    hh = math.max(ta.change(ta.highest(abumalak_src, abumalak_len)) > 0 ? 1 : 0, 0)
+    ll = math.max(ta.change(ta.lowest(abumalak_src, abumalak_len)) < 0 ? 1 : 0, 0)
+    tc = math.pow(ta.sma(hh != 0 or ll != 0 ? 1 : 0, abumalak_len), 2)
+    trend_line := nz(trend_line[1] + tc * (abumalak_src - trend_line[1]), abumalak_src)
+
+    // 2. EMA + angles
+    ema_val   = ta.ema(close, ma_length)
+    atr_val   = ta.atr(atr_period)
+    orangeAng = f_calculateAngle(ema_val, atr_val)
+    rsiV      = ta.rsi(close, rsiLen)
+
+    // Confirmed slope phase: the angle stays beyond ±threshold for N closed candles in a row
+    loA = ta.lowest(orangeAng, confBars)
+    hiA = ta.highest(orangeAng, confBars)
+    var int phase = 0
+    turnPos = false
+    turnNeg = false
+    if loA > angThr and phase != 1
+        phase   := 1
+        turnPos := true
+    if hiA < -angThr and phase != -1
+        phase   := -1
+        turnNeg := true
+    redAng    = f_calculateAngleN(trend_line, red_lookback, atr_val)
+
+    // 3. Previous high ("قمة") / previous low ("قاع") — same rule as the Swing H/L indicator
+    //    (leg transitions): a high is recorded when the high N candles ago is above every high after it
+    float upperS = ta.highest(high, swLen)
+    float lowerS = ta.lowest(low, swLen)
+    var int legState = 0
+    int legPrior = legState
+    if barstate.isconfirmed
+        if high[swLen] > upperS
+            legState := 0
+        else if low[swLen] < lowerS
+            legState := 1
+    bool legChanged = legState != legPrior
+    var float lastPL  = na
+    var float lastPLR = na
+    var int   lastPLT = na
+    var float lastPH  = na
+    var float lastPHR = na
+    var int   lastPHT = na
+    if legChanged and legState == 0
+        lastPH  := high[swLen]
+        lastPHR := rsiV[swLen]
+        lastPHT := time[swLen]
+    if legChanged and legState == 1
+        lastPL  := low[swLen]
+        lastPLR := rsiV[swLen]
+        lastPLT := time[swLen]
+
+    // 4. Up scenario — the market gives the signals, nothing is guessed:
+    //    a) قاع = the last RSI swing low (RSI pivot); its price low and RSI value are kept
+    //    b) قمة = set only AFTER that قاع is broken by BOTH price and RSI:
+    //       the highest high between the قاع and the break (with its RSI value)
+    //    c) Step 1 = price breaks the قمة (two green candles closing above) AND RSI closes above its قمة value
+    //    d) Step 2 = orange angle positive (confirmed)
+    //    e) Step 3 = draw the fib: level 1 = lowest low between the قمة and the breakout, level 0 = breakout close
+    float rplRaw = ta.pivotlow(rsiV, rsiPiv, rsiPiv)
+    // the RSI low counts only if price also makes its low there:
+    // the lowest price of the whole pivot window sits within ±matchTol candles of the RSI low
+    float pxWin = ta.lowest(low, 2 * rsiPiv + 1)
+    float pxNear = na
+    int   pxNearOff = na
+    for k = math.max(0, rsiPiv - matchTol) to rsiPiv + matchTol
+        if na(pxNear) or low[k] < pxNear
+            pxNear := low[k]
+            pxNearOff := k
+    bool pxMatch = not na(pxNear) and pxNear <= pxWin
+    float rpl = pxMatch ? rplRaw : na
+    var float cL   = na    // current قاع (price)
+    var float cLR  = na    // RSI at the قاع
+    var int   cLT  = na
+    var bool  cLPx = false
+    var bool  cLR2 = false
+    var float rHi  = na    // highest high since the قاع (candidate قمة, not shown)
+    var float rHiR = na
+    var int   rHiT = na
+    var int   rHiB = na
+    // a HIGHER low (new قاع above the previous unbroken قاع) ends the current down leg:
+    // the next قاع break will then set a NEW قمة. Inside one falling leg (lower lows only) the قمة is kept.
+    var bool  newLeg = true
+    if not na(rpl) and not na(cL) and pxNear > cL
+        newLeg := true
+    if not na(rpl)
+        cL   := pxNear
+        cLR  := rpl
+        cLT  := time[rsiPiv]
+        cLPx := false
+        cLR2 := false
+        rHi  := na
+        for i = rsiPiv to 0
+            if na(rHi) or high[i] > rHi
+                rHi  := high[i]
+                rHiR := rsiV[i]
+                rHiT := time[i]
+                rHiB := bar_index - i
+    else if not na(cL) and (na(rHi) or high > rHi)
+        rHi  := high
+        rHiR := rsiV
+        rHiT := time
+        rHiB := bar_index
+
+    // is the last UP fib still running? (stop not hit and final target not reached)
+    var bool fibLive = false
+    var float lvF0 = na
+    var float lvF1 = na
+    var bool lvHit06 = false
+    if fibLive and high >= lvF0 + (lvF0 - lvF1) * 0.6
+        lvHit06 := true
+    float lvStop = lvHit06 ? lvF0 : lvF1 - stopOff
+    if fibLive and (low < lvStop or high >= lvF0 + (lvF0 - lvF1) * hideLvl)
+        fibLive := false
+    // قاع between the return-break above 0 and the break of -0.6; a break of it by price + RSI ends the pattern
+    bool eX0 = ta.crossunder(low, nz(lvF0))   // start of the return: price dips below level 0
+    var bool  eDone = false
+    var int   eSB   = na
+    var float eLow  = na
+    var float eR    = na
+    if fibLive and not eDone
+        if eX0
+            eSB := bar_index
+        if high >= lvF0 + (lvF0 - lvF1) * 0.6
+            eDone := true
+            int ek = f_lastRsiLow(rsiV, bar_index - nz(eSB, bar_index), rsiPiv)
+            eLow := low[ek]
+            eR   := rsiV[ek]
+    if fibLive and eDone and close < eLow and rsiV < eR
+        fibLive := false
+
+    // قمة confirmed by the break of the قاع (price + RSI, whichever second)
+    var float sPH   = na
+    var float sPHR  = na
+    var int   sPHT  = na
+    var int   sPHB  = na
+    var bool  st1Px = false
+    var bool  st1R  = false
+    var float sBo   = na
+    var int   sBoT  = na
+    var float sLow  = na
+    var int   sLowB = na
+    var int   sLowT = na
+    var bool  sUsed = false
+    if not na(cL) and not fibLive
+        cLPx := cLPx or close < cL
+        cLR2 := cLR2 or rsiV < cLR
+        bool takeNew = na(sPH) or newLeg or not na(sBo) or sUsed
+        if cLPx and cLR2 and not na(rHi) and not takeNew
+            cL := na          // same falling leg: keep the قمة, wait for the next RSI low
+        else if cLPx and cLR2 and not na(rHi)
+            newLeg := false
+            sPH   := rHi
+            sPHR  := rHiR
+            sPHT  := rHiT
+            sPHB  := rHiB
+            st1Px := false
+            st1R  := false
+            sBo   := na
+            sUsed := false
+            sLow  := na
+            for i = 0 to math.min(bar_index - sPHB, 4900)
+                if na(sLow) or low[i] < sLow
+                    sLow  := low[i]
+                    sLowB := bar_index - i
+                    sLowT := time[i]
+            cL := na          // wait for the next RSI low
+
+    // lowest low since the قمة, until step 1 completes
+    if not na(sPH) and na(sBo) and time > sPHT and (na(sLow) or low < sLow)
+        sLow  := low
+        sLowB := bar_index
+        sLowT := time
+    // step 1: price AND RSI break the قمة
+    if not na(sPH) and na(sBo)
+        st1Px := st1Px or close > sPH
+        st1R  := st1R or rsiV > sPHR
+        if st1Px and st1R
+            sBo  := close
+            sBoT := time
+
+    // 5. Step 2 + Step 3: orange angle positive -> draw (one fib per قمة)
+    var int   fid   = 0
+    var int   ownT  = na
+    var float fLow  = na     // level 1
+    var int   fLowB = na
+    var int   fLowT = na
+    var float fZero = na     // level 0
+    var int   fBoT  = na
+    var float fPH   = na     // the broken قمة
+    var int   fPHT  = na
+    if phase == 1 and not na(sBo) and not sUsed
+        sUsed := true
+        fid   += 1
+        ownT  := time
+        fLow  := sLow
+        fLowB := sLowB
+        fLowT := sLowT
+        fZero := close    // level 0 = close of the candle where all conditions are met
+        fibLive := true
+        lvHit06 := false
+        eDone := false
+        eSB   := bar_index
+        eLow  := na
+        eR    := na
+        lvF0 := close
+        lvF1 := sLow
+        fBoT  := sBoT
+        fPH   := sPH
+        fPHT  := sPHT
+
+    // Opposite scenario (down) - same rules, only to know which fib is the latest
+    var float oHigh = na
+    var float oPL   = na
+    var int   oPLT  = na
+    var bool  oBd   = false
+    var bool  oUsed = false
+    var int   oppT  = na
+    if not na(lastPLT) and lastPLT != nz(oPLT, -1)
+        oPL   := lastPL
+        oPLT  := lastPLT
+        oHigh := na
+        oBd   := false
+        oUsed := false
+    if not na(oPL) and not oBd and time > oPLT and (na(oHigh) or high > oHigh)
+        oHigh := high
+    if not na(oPL) and not na(oHigh) and not oBd and dn2(oPL) and rsiV < lastPLR
+        oBd := true
+    if phase == -1 and oBd and not oUsed
+        oUsed := true
+        oppT  := time
+
+    // 6. Angle from the low to the current close (LM formula: change / ATR of the same number of candles)
+    nBars   = fid > 0 ? math.max(1, math.min(bar_index - fLowB, 1000)) : 1
+    atrN    = ta.sma(ta.tr(true), nBars)
+    angLow  = fid > 0 and atrN > 0 ? math.atan((close - fLow) / atrN) * 180 / math.pi : na
+
+    // 7. Angle of the 15m candle itself (close vs open, divided by ATR)
+    candleAng = atr_val > 0 ? math.atan((close - open) / atr_val) * 180 / math.pi : 0.0
+
+    [trend_line, ema_val, orangeAng, redAng, fid, fLow, fLowT, fZero, fBoT, fPH, fPHT, angLow, candleAng, time, ownT, oppT, lastPH, lastPHT]
+
+
+f_engineD() =>
+    // 1. abumalak Adaptive Trend (unchanged)
+    var float trend_line = na
+    hh = math.max(ta.change(ta.highest(abumalak_src, abumalak_len)) > 0 ? 1 : 0, 0)
+    ll = math.max(ta.change(ta.lowest(abumalak_src, abumalak_len)) < 0 ? 1 : 0, 0)
+    tc = math.pow(ta.sma(hh != 0 or ll != 0 ? 1 : 0, abumalak_len), 2)
+    trend_line := nz(trend_line[1] + tc * (abumalak_src - trend_line[1]), abumalak_src)
+
+    // 2. EMA + angles
+    ema_val   = ta.ema(close, ma_length)
+    atr_val   = ta.atr(atr_period)
+    orangeAng = f_calculateAngle(ema_val, atr_val)
+    rsiV      = ta.rsi(close, rsiLen)
+
+    // Confirmed slope phase: the angle stays beyond ±threshold for N closed candles in a row
+    loA = ta.lowest(orangeAng, confBars)
+    hiA = ta.highest(orangeAng, confBars)
+    var int phase = 0
+    turnPos = false
+    turnNeg = false
+    if loA > angThr and phase != 1
+        phase   := 1
+        turnPos := true
+    if hiA < -angThr and phase != -1
+        phase   := -1
+        turnNeg := true
+    redAng    = f_calculateAngleN(trend_line, red_lookback, atr_val)
+
+    // 3. Previous high ("قمة") / previous low ("قاع") — same rule as the Swing H/L indicator
+    //    (leg transitions): a high is recorded when the high N candles ago is above every high after it
+    float upperS = ta.highest(high, swLen)
+    float lowerS = ta.lowest(low, swLen)
+    var int legState = 0
+    int legPrior = legState
+    if barstate.isconfirmed
+        if high[swLen] > upperS
+            legState := 0
+        else if low[swLen] < lowerS
+            legState := 1
+    bool legChanged = legState != legPrior
+    var float lastPL  = na
+    var float lastPLR = na
+    var int   lastPLT = na
+    var float lastPH  = na
+    var float lastPHR = na
+    var int   lastPHT = na
+    if legChanged and legState == 0
+        lastPH  := high[swLen]
+        lastPHR := rsiV[swLen]
+        lastPHT := time[swLen]
+    if legChanged and legState == 1
+        lastPL  := low[swLen]
+        lastPLR := rsiV[swLen]
+        lastPLT := time[swLen]
+
+    // 4. Down scenario
+    //    level 1 = highest wick since the previous low (قاع) was formed
+    //    breakdown = first candle that CLOSES below the previous low (its close = level 0)
+    var float sHigh  = na
+    var int   sHighB = na
+    var int   sHighT = na
+    var float sPL    = na
+    var int   sPLT   = na
+    var float sBd    = na
+    var int   sBdT   = na
+    var bool  sUsed  = false
+    if not na(lastPLT) and lastPLT != nz(sPLT, -1)
+        sPL   := lastPL
+        sPLT  := lastPLT
+        sHigh := na
+        sBd   := na
+        sUsed := false
+    if not na(sPL) and na(sBd) and time > sPLT and (na(sHigh) or high > sHigh)
+        sHigh  := high
+        sHighB := bar_index
+        sHighT := time
+    if not na(sPL) and not na(sHigh) and na(sBd) and dn2(sPL) and rsiV < lastPLR
+        sBd  := close
+        sBdT := time
+
+    // 5. Draw: orange angle negative (confirmed) AND a candle closed below the previous low
+    //    (whichever happens second; one fib per previous low)
+    var int   fid   = 0
+    var int   ownT  = na
+    var float fLow  = na     // level 1
+    var int   fLowB = na
+    var int   fLowT = na
+    var float fZero = na     // level 0
+    var int   fBoT  = na
+    var float fPH   = na     // reference (previous low)
+    var int   fPHT  = na
+    if phase == -1 and not na(sBd) and not sUsed
+        sUsed := true
+        fid   += 1
+        ownT  := time
+        fLow  := sHigh
+        fLowB := sHighB
+        fLowT := sHighT
+        fZero := sBd
+        fBoT  := sBdT
+        fPH   := sPL
+        fPHT  := sPLT
+
+    // Opposite scenario (up) - same rules, only to know which fib is the latest
+    var float oLow  = na
+    var float oPH   = na
+    var int   oPHT  = na
+    var bool  oBo   = false
+    var bool  oUsed = false
+    var int   oppT  = na
+    if not na(lastPHT) and lastPHT != nz(oPHT, -1)
+        oPH   := lastPH
+        oPHT  := lastPHT
+        oLow  := na
+        oBo   := false
+        oUsed := false
+    if not na(oPH) and not oBo and time > oPHT and (na(oLow) or low < oLow)
+        oLow := low
+    if not na(oPH) and not na(oLow) and not oBo and close > oPH and rsiV > lastPHR
+        oBo := true
+    if phase == 1 and oBo and not oUsed
+        oUsed := true
+        oppT  := time
+
+    // 6. Angle from the high to the current close (LM formula)
+    nBars   = fid > 0 ? math.max(1, math.min(bar_index - fLowB, 1000)) : 1
+    atrN    = ta.sma(ta.tr(true), nBars)
+    angLow  = fid > 0 and atrN > 0 ? math.atan((close - fLow) / atrN) * 180 / math.pi : na
+
+    // 7. Angle of the 15m candle itself (close vs open, divided by ATR)
+    candleAng = atr_val > 0 ? math.atan((close - open) / atr_val) * 180 / math.pi : 0.0
+
+    [trend_line, ema_val, orangeAng, redAng, fid, fLow, fLowT, fZero, fBoT, fPH, fPHT, angLow, candleAng, time, ownT, oppT, lastPL, lastPLT]
+
+
+[trend_line, ema_val, current_angle, red_angle, fidU, fLowU, fLowTU, fZeroU, fBoTU, fPHU, fPHTU, angLowU, c15Ang, c15Time, ownTU, oppTU, curPLU, curPLTU] =
+     request.security(syminfo.tickerid, TF, f_engineU(), lookahead=barmerge.lookahead_off)
+[d_tl, d_ema, d_oa, d_ra, fidD, fLowD, fLowTD, fZeroD, fBoTD, fPHD, fPHTD, angLowD, d_ca, d_t, ownTD, oppTD, curPLD, curPLTD] =
+     request.security(syminfo.tickerid, TF, f_engineD(), lookahead=barmerge.lookahead_off)
+
+// ————————————————————————————————————————————————————————————
+// Lines on the price chart
+// ————————————————————————————————————————————————————————————
+plot(trend_line, "abumalak Trend", color=#ff1100, linewidth=2, force_overlay=true)
+plot(ema_val, "abumalak EMA", color=color.orange, linewidth=2, force_overlay=true)
+
+// ————————————————————————————————————————————————————————————
+// UP fib
+// ————————————————————————————————————————————————————————————
+var bool stoppedU = false
+var bool stoppedD = false
+var array<line>  fibLinesU  = array.new<line>()
+var array<label> fibLabelsU = array.new<label>()
+var line  phLineU   = na
+var label phLabelU  = na
+var label angLabelU = na
+
+levelsU  = array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
+
+newFibU = fidU > 0 and fidU != nz(fidU[1])
+// only one fib on the chart: hide this one when the opposite fib is newer
+oppNewerU = not na(ownTD) and not stoppedD[1] and (na(ownTU) or ownTD > ownTU)
+if oppNewerU and array.size(fibLinesU) > 0
+    for l in fibLinesU
+        line.delete(l)
+    for lb in fibLabelsU
+        label.delete(lb)
+    array.clear(fibLinesU)
+    array.clear(fibLabelsU)
+    line.delete(phLineU)
+    label.delete(phLabelU)
+    label.delete(angLabelU)
+if newFibU and false
+    for l in fibLinesU
+        line.delete(l)
+    for lb in fibLabelsU
+        label.delete(lb)
+    array.clear(fibLinesU)
+    array.clear(fibLabelsU)
+    line.delete(phLineU)
+    label.delete(phLabelU)
+    for x in levelsU
+        y = fZeroU + (fLowU - fZeroU) * x
+        fibLinesU.push(line.new(fLowTU, y, time, y, xloc=xloc.bar_time, color=fibColU, extend=extend.right, force_overlay=true))
+        string tag = x == 0.0 ? "  دخول" : x == 0.5 or x == 0.65 ? "  تعزيز" : x == -1.1 ? "  جني (دخول واحد)" : x == -1.6 ? "  جني كامل" : ""
+        fibLabelsU.push(label.new(fLowTU, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag,
+             xloc=xloc.bar_time, style=label.style_label_lower_left, color=color.new(color.black, 100), textcolor=fibColU, size=size.normal, force_overlay=true))
+    // stop: $stopOff below level 1
+    float stopYU = fLowU - stopOff
+    fibLinesU.push(line.new(fLowTU, stopYU, time, stopYU, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
+    fibLabelsU.push(label.new(fLowTU, stopYU, "وقف (" + str.tostring(stopYU, format.mintick) + ")", xloc=xloc.bar_time,
+         style=label.style_label_upper_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
+    if showPH
+        phLineU  := line.new(fPHTU, fPHU, fBoTU, fPHU, xloc=xloc.bar_time, color=color.blue, style=line.style_dashed, force_overlay=true)
+        phLabelU := label.new(fPHTU + int((fBoTU - fPHTU) / 2), fPHU, "", xloc=xloc.bar_time,
+             style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true)
+
+// stop hit (level 1 broken by the stop offset) -> remove this fib until a new one appears
+if newFibU
+    stoppedU := false
+// remove the fib when the stop is hit OR the final target is reached
+var bool hit06U = false
+if newFibU
+    hit06U := false
+if fidU > 0 and high >= fZeroU + (fZeroU - fLowU) * 0.6
+    hit06U := true
+stopLvlU = hit06U ? fZeroU : fLowU - stopOff
+if fidU > 0 and not stoppedU and not newFibU and (low < stopLvlU or high >= fZeroU + (fZeroU - fLowU) * hideLvl)
+    stoppedU := true
+    for l in fibLinesU
+        line.delete(l)
+    for lb in fibLabelsU
+        label.delete(lb)
+    array.clear(fibLinesU)
+    array.clear(fibLabelsU)
+    line.delete(phLineU)
+    label.delete(phLabelU)
+    label.delete(angLabelU)
+
+// قاع: from the return below level 0 until the break of level -0.6, قاع = the latest RSI low
+// before the break (shown only after -0.6 is broken). Price + RSI closing below it together ends the pattern.
+float zL06 = fZeroU + (fZeroU - fLowU) * 0.6
+bool  zX0  = ta.crossunder(low, fZeroU)   // start of the return: price dips below level 0
+var bool  zDone = false
+var int   zSB   = na
+var float zLow  = na
+var float zR    = na
+var int   zT    = na
+if newFibU
+    zDone := false
+    zSB   := bar_index
+    zLow  := na
+    zR    := na
+    zT    := na
+if fidU > 0 and not stoppedU and not zDone
+    if zX0
+        zSB := bar_index       // new return below 0: the count starts again (the dip candle is included)
+    if high >= zL06
+        zDone := true          // -0.6 broken: take the latest RSI low in the range
+        int zk = f_lastRsiLow(rs, bar_index - nz(zSB, bar_index), rsiPiv)
+        zLow := low[zk]
+        zR   := rs[zk]
+        zT   := time[zk]
+if fidU > 0 and not stoppedU and zDone and close < zLow and rs < zR
+    stoppedU := true           // قاع broken by price and RSI together: pattern finished
+var line  zLine = na
+var label zLbl  = na
+if barstate.islast
+    line.delete(zLine)
+    label.delete(zLbl)
+    if fidU > 0 and not stoppedU and zDone and not na(zT)
+        zLine := line.new(zT, zLow, time, zLow, xloc=xloc.bar_time, color=fibColU, style=line.style_dashed, width=2, extend=extend.right, force_overlay=true)
+        zLbl  := label.new(zT, zLow, "قاع", xloc=xloc.bar_time, style=label.style_label_up, color=color.new(fibColU, 0), textcolor=color.white, size=size.small, force_overlay=true)
+
+// angle number from the low (level 1) to the current price (line removed)
+if showAng and fidU > 0 and not oppNewerU and not stoppedU
+    aColU = f_lmColor(angLowU)
+    if barstate.islast
+        label.delete(angLabelU)
+        angLabelU := label.new(time, close, str.tostring(angLowU, "0.0") + "°", xloc=xloc.bar_time,
+             style=label.style_label_down, color=aColU, textcolor=color.white, size=size.small, force_overlay=true)
+
+
+// ————————————————————————————————————————————————————————————
+// DOWN fib
+// ————————————————————————————————————————————————————————————
+var array<line>  fibLinesD  = array.new<line>()
+var array<label> fibLabelsD = array.new<label>()
+var line  phLineD   = na
+var label phLabelD  = na
+var label angLabelD = na
+
+levelsD  = array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
+
+newFibD = fidD > 0 and fidD != nz(fidD[1])
+// only one fib on the chart: hide this one when the opposite fib is newer
+oppNewerD = not na(ownTU) and not stoppedU[1] and (na(ownTD) or ownTU > ownTD)
+if oppNewerD and array.size(fibLinesD) > 0
+    for l in fibLinesD
+        line.delete(l)
+    for lb in fibLabelsD
+        label.delete(lb)
+    array.clear(fibLinesD)
+    array.clear(fibLabelsD)
+    line.delete(phLineD)
+    label.delete(phLabelD)
+    label.delete(angLabelD)
+if newFibD and false
+    for l in fibLinesD
+        line.delete(l)
+    for lb in fibLabelsD
+        label.delete(lb)
+    array.clear(fibLinesD)
+    array.clear(fibLabelsD)
+    line.delete(phLineD)
+    label.delete(phLabelD)
+    for x in levelsD
+        y = fZeroD + (fLowD - fZeroD) * x
+        fibLinesD.push(line.new(fLowTD, y, time, y, xloc=xloc.bar_time, color=fibColD, extend=extend.right, force_overlay=true))
+        fibLabelsD.push(label.new(fLowTD, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")",
+             xloc=xloc.bar_time, style=label.style_label_upper_left, color=color.new(color.black, 100), textcolor=fibColD, size=size.normal, force_overlay=true))
+    if showPH
+        phLineD  := line.new(fPHTD, fPHD, fBoTD, fPHD, xloc=xloc.bar_time, color=color.blue, style=line.style_dashed, force_overlay=true)
+        phLabelD := label.new(fPHTD + int((fBoTD - fPHTD) / 2), fPHD, "", xloc=xloc.bar_time,
+             style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.blue, size=size.normal, force_overlay=true)
+
+// stop hit (level 1 broken by the stop offset) -> remove this fib until a new one appears
+if newFibD
+    stoppedD := false
+// remove the fib when the stop is hit OR the final target is reached
+if fidD > 0 and not stoppedD and not newFibD and (high > fLowD + stopOff or low <= fZeroD - (fLowD - fZeroD) * hideLvl)
+    stoppedD := true
+    for l in fibLinesD
+        line.delete(l)
+    for lb in fibLabelsD
+        label.delete(lb)
+    array.clear(fibLinesD)
+    array.clear(fibLabelsD)
+    line.delete(phLineD)
+    label.delete(phLabelD)
+    label.delete(angLabelD)
+
+// angle number from the low (level 1) to the current price (line removed)
+if showAng and fidD > 0 and not oppNewerD and not stoppedD
+    aColD = f_lmColor(angLowD)
+    if barstate.islast
+        label.delete(angLabelD)
+        angLabelD := label.new(time, close, str.tostring(angLowD, "0.0") + "°", xloc=xloc.bar_time,
+             style=label.style_label_up, color=aColD, textcolor=color.white, size=size.small, force_overlay=true)
+
+
+// ————————————————————————————————————————————————————————————
+// Orange / red angle labels on the right side (unchanged)
+// ————————————————————————————————————————————————————————————
+if barstate.islast
+    var label angle_label = na
+    label.delete(angle_label)
+    txt = str.tostring(current_angle, "0.0") + "°"
+    angle_label := label.new(bar_index + label_offset, ema_val, txt,
+         color=color.new(color.black, 100),
+         textcolor=current_angle > 0 ? color.green : color.red,
+         style=label.style_label_left,
+         size=size.normal, force_overlay=true)
+
+    var label red_angle_label = na
+    label.delete(red_angle_label)
+    red_txt = na(red_angle) ? "n/a (< " + str.tostring(red_lookback) + " bars)" : str.tostring(red_angle, "0.0") + "°"
+    red_angle_label := label.new(bar_index + label_offset, trend_line, red_txt,
+         color=color.new(color.black, 100),
+         textcolor=na(red_angle) ? color.gray : red_angle > 0 ? color.green : color.red,
+         style=label.style_label_left,
+         size=size.normal, force_overlay=true)
+
+
+
+// ————————————————————————————————————————————————————————————
+// Draw the active fib on the LAST bar only (so a fib hidden earlier can come back)
+// ————————————————————————————————————————————————————————————
+var array<line>  fLinesAll  = array.new<line>()
+var array<label> fLabelsAll = array.new<label>()
+drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved) =>
+    for x in array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
+        float y = f0 + (f1 - f0) * x
+        string tag = x == 0.0 ? "  دخول" : x == 0.65 and not moved ? "  تعزيز" : x == -1.1 ? "  جني (دخول واحد)" : x == -1.6 ? "  جني كامل" : ""
+        fLinesAll.push(line.new(f1T, y, time, y, xloc=xloc.bar_time, color=col, extend=extend.right, force_overlay=true))
+        fLabelsAll.push(label.new(f1T, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag, xloc=xloc.bar_time,
+             style=up ? label.style_label_lower_left : label.style_label_upper_left, color=color.new(color.black, 100), textcolor=col, size=size.normal, force_overlay=true))
+    float stopY = moved ? f0 : up ? f1 - stopOff : f1 + stopOff
+    fLinesAll.push(line.new(f1T, stopY, time, stopY, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
+    fLabelsAll.push(label.new(f1T, stopY, (moved ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
+         style=up ? label.style_label_upper_left : label.style_label_lower_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
+
+if barstate.islast
+    for l in fLinesAll
+        line.delete(l)
+    for lb in fLabelsAll
+        label.delete(lb)
+    array.clear(fLinesAll)
+    array.clear(fLabelsAll)
+    bool upAct = fidU > 0 and not stoppedU
+    bool dnAct = fidD > 0 and not stoppedD
+    bool showU = upAct and (not dnAct or nz(ownTU) >= nz(ownTD))
+    bool showD = dnAct and not showU
+    if showU
+        drawFib(fZeroU, fLowU, fLowTU, fBoTU, fibColU, true, hit06U)
+    if showD
+        drawFib(fZeroD, fLowD, fLowTD, fBoTD, fibColD, false, false)
