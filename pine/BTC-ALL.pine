@@ -5,9 +5,9 @@
 indicator("BTC-ALL", shorttitle="BTC-ALL", overlay=false, max_bars_back=5000, max_lines_count=300, max_labels_count=300)
 
 // Everything is calculated on the 13-minute timeframe (default, changeable)
-TF = input.timeframe("13", "Calculation timeframe")
-if timeframe.in_seconds() > timeframe.in_seconds(TF)
-    runtime.error("BTC-ALL: use a chart timeframe equal to or lower than the calculation timeframe (13 minutes).")
+TF_IN = input.timeframe("13", "Calculation timeframe")
+// If the chart timeframe is higher than the calculation timeframe, calculate on the chart timeframe instead of stopping.
+TF = timeframe.in_seconds() > timeframe.in_seconds(TF_IN) ? timeframe.period : TF_IN
 
 // ————————————————————————————————————————————————————————————
 // Inputs
