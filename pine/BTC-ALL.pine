@@ -443,6 +443,9 @@ f_engineD() =>
     var int   fBoT  = na
     var float fPH   = na     // the broken قاع
     var int   fPHT  = na
+    // price above the 2nd high (the stop) before the break: the setup is cancelled
+    if not na(qLow) and not liveD and high > qTop + stopOff
+        qLow := na
     if not na(qLow) and not liveD
         qPx := qPx or low < qLow
         qRs := qRs or rBot < qR
