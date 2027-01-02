@@ -320,7 +320,7 @@ f_engineD() =>
     //   b) قاع = the candle with the lowest low between the two highs, with its RSI (bottom of its RSI bar)
     //   c) break = a price wick below the قاع low AND an RSI wick below the قاع RSI, on any candles after the
     //      2nd high, in any order, no distance limit; the break is confirmed on the candle that completes both
-    //   d) fib: level 1 = the 2nd high, level 0 = the low of the confirmation candle
+    //   d) fib: level 1 = the 2nd high, level 0 = the low of the قاع candle (the break level)
     //   e) the fib ends when the stop (level 1 + stopOff) is hit or price touches -0.6 (trade closed)
     rsiV = ta.rsi(close, rsiLen)
     rTop = math.max(nz(rsiV[1], rsiV), rsiV, nz(ta.rsi(high, rsiLen), rsiV))   // top of the RSI bar
@@ -404,7 +404,7 @@ f_engineD() =>
     var int   ownT  = na
     var float fLow  = na     // level 1 (the 2nd high of the divergence)
     var int   fLowT = na
-    var float fZero = na     // level 0 (low of the confirmation candle)
+    var float fZero = na     // level 0 (the broken قاع low)
     var int   fBoT  = na
     var float fPH   = na     // the broken قاع
     var int   fPHT  = na
@@ -416,12 +416,12 @@ f_engineD() =>
             ownT  := time
             fLow  := qTop
             fLowT := qTopT
-            fZero := low
+            fZero := qLow
             fBoT  := time
             fPH   := qLow
             fPHT  := qT
             liveD := true
-            lvF0  := low
+            lvF0  := qLow
             lvF1  := qTop
             qLow  := na
 
