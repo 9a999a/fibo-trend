@@ -321,7 +321,13 @@ f_engineD() =>
     //   c) break = a price wick below the قاع low AND an RSI wick below the قاع RSI, on any candles after the
     //      2nd high, in any order, no distance limit; the break is confirmed on the candle that completes both
     //   d) fib: level 1 = the 2nd high, level 0 = the low of the قاع candle (the break level)
-    //   e) the fib ends when the stop (level 1 + stopOff) is hit or price touches -0.6 (trade closed)
+    //   e) management (the owner, 2 Jan 2027):
+    //      - price returns to 0.5 before -0.6: entry at 0.5, add at 0.65, the trade closes when price touches -0.6
+    //      - path 1: price touches -0.6 before returning to 0.5: still valid, entry at 0.5 with no add, the trade
+    //        closes when price touches -1.1; after entry, a candle closing below level 0 moves the stop to the
+    //        entry with a 0.2% margin (entry x 0.998)
+    //      - path 2: price touches -1.1 before returning to 0.5: no entry, the pattern ends
+    //      - the stop before that is level 1 + stopOff
     rsiV = ta.rsi(close, rsiLen)
     rTop = math.max(nz(rsiV[1], rsiV), rsiV, nz(ta.rsi(high, rsiLen), rsiV))   // top of the RSI bar
     rBot = math.min(nz(rsiV[1], rsiV), rsiV, nz(ta.rsi(low, rsiLen), rsiV))    // bottom (wick) of the RSI bar
@@ -330,8 +336,32 @@ f_engineD() =>
     var bool  liveD = false
     var float lvF0  = na
     var float lvF1  = na
-    if liveD and (high > lvF1 + stopOff or low <= lvF0 - (lvF1 - lvF0) * 0.6)
-        liveD := false
+    var bool  dIn   = false   // entered at 0.5
+    var bool  dP1   = false   // path 1: -0.6 touched before the entry
+    var bool  dBE   = false   // stop moved to the entry (after a close below level 0, path 1)
+    if liveD
+        float rng  = lvF1 - lvF0
+        float p05  = lvF0 + rng * 0.5
+        float p06  = lvF0 - rng * 0.6
+        float p11  = lvF0 - rng * 1.1
+        float stpD = dBE ? p05 * (1 - 0.002) : lvF1 + stopOff
+        if high > stpD
+            liveD := false                 // stop hit
+        else if not dIn
+            if high >= p05
+                dIn := true                // entry on the return to 0.5
+            else if low <= p11
+                liveD := false             // path 2: -1.1 before the entry, no trade
+            else if low <= p06
+                dP1 := true                // path 1
+        else if not dP1
+            if low <= p06
+                liveD := false             // trade closed at -0.6
+        else
+            if low <= p11
+                liveD := false             // path 1: trade closed at -1.1
+            else if close < lvF0
+                dBE := true
 
     // pending قاع (from the latest divergence) and its break
     var float qLow  = na
@@ -421,16 +451,19 @@ f_engineD() =>
             fPH   := qLow
             fPHT  := qT
             liveD := true
+            dIn   := false
+            dP1   := false
+            dBE   := false
             lvF0  := qLow
             lvF1  := qTop
             qLow  := na
 
-    [fid, fLow, fLowT, fZero, fBoT, fPH, fPHT, ownT]
+    [fid, fLow, fLowT, fZero, fBoT, fPH, fPHT, ownT, liveD, dP1, dBE]
 
 
 [fidU, fLowU, fLowTU, fZeroU, fBoTU, fPHU, fPHTU, ownTU] =
      request.security(syminfo.tickerid, TF, f_engineU(), lookahead=barmerge.lookahead_off)
-[fidD, fLowD, fLowTD, fZeroD, fBoTD, fPHD, fPHTD, ownTD] =
+[fidD, fLowD, fLowTD, fZeroD, fBoTD, fPHD, fPHTD, ownTD, liveDr, p1D, beD] =
      request.security(syminfo.tickerid, TF, f_engineD(), lookahead=barmerge.lookahead_off)
 
 // ————————————————————————————————————————————————————————————
@@ -588,7 +621,7 @@ if newFibD and false
 if newFibD
     stoppedD := false
 // remove the fib when the stop is hit OR the final target is reached
-if fidD > 0 and not stoppedD and not newFibD and (high > fLowD + stopOff or low <= fZeroD - (fLowD - fZeroD) * 0.6)
+if fidD > 0 and not stoppedD and not newFibD and not liveDr
     stoppedD := true
     for l in fibLinesD
         line.delete(l)
@@ -605,18 +638,18 @@ if fidD > 0 and not stoppedD and not newFibD and (high > fLowD + stopOff or low 
 // ————————————————————————————————————————————————————————————
 var array<line>  fLinesAll  = array.new<line>()
 var array<label> fLabelsAll = array.new<label>()
-drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved) =>
+drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved, bool p1 = false, bool be = false) =>
     // DOWN: entry at 0.5 on the return, add at 0.65, the trade is closed at -0.6 (the lower levels stay drawn, no labels)
     for x in array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
         float y = f0 + (f1 - f0) * x
         string tag = up ? (x == 0.0 ? "  دخول" : x == 0.65 and not moved ? "  تعزيز" : x == -1.1 ? "  جني (دخول واحد)" : x == -1.6 ? "  جني كامل" : "") :
-             (x == 0.5 ? "  دخول" : x == 0.65 ? "  تعزيز" : x == -0.6 ? "  إغلاق" : "")
+             (x == 0.5 ? "  دخول" : x == 0.65 and not p1 ? "  تعزيز" : x == (p1 ? -1.1 : -0.6) ? "  إغلاق" : "")
         fLinesAll.push(line.new(f1T, y, time, y, xloc=xloc.bar_time, color=col, extend=extend.right, force_overlay=true))
         fLabelsAll.push(label.new(f1T, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag, xloc=xloc.bar_time,
              style=up ? label.style_label_lower_left : label.style_label_upper_left, color=color.new(color.black, 100), textcolor=col, size=size.normal, force_overlay=true))
-    float stopY = moved ? f0 : up ? f1 - stopOff : f1 + stopOff
+    float stopY = moved ? f0 : up ? f1 - stopOff : be ? (f0 + (f1 - f0) * 0.5) * (1 - 0.002) : f1 + stopOff
     fLinesAll.push(line.new(f1T, stopY, time, stopY, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
-    fLabelsAll.push(label.new(f1T, stopY, (moved ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
+    fLabelsAll.push(label.new(f1T, stopY, (moved or be ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
          style=up ? label.style_label_upper_left : label.style_label_lower_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
 
 if barstate.islast
@@ -633,4 +666,4 @@ if barstate.islast
     if showU
         drawFib(fZeroU, fLowU, fLowTU, fBoTU, fibColU, true, hit06U)
     if showD
-        drawFib(fZeroD, fLowD, fLowTD, fBoTD, fibColD, false, false)
+        drawFib(fZeroD, fLowD, fLowTD, fBoTD, fibColD, false, false, p1D, beD)
