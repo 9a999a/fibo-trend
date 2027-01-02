@@ -364,202 +364,93 @@ f_engineD() =>
      request.security(syminfo.tickerid, TF, f_engineD(), lookahead=barmerge.lookahead_off)
 
 // ————————————————————————————————————————————————————————————
-// UP fib
+// UP fib (chart side)
 // ————————————————————————————————————————————————————————————
 var bool stoppedU = false
 var bool stoppedD = false
-var array<line>  fibLinesU  = array.new<line>()
-var array<label> fibLabelsU = array.new<label>()
-var line  phLineU   = na
-var label phLabelU  = na
-var label angLabelU = na
-
-levelsU  = array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
-
 newFibU = fidU > 0 and fidU != nz(fidU[1])
+newFibD = fidD > 0 and fidD != nz(fidD[1])
 // UP filters, fixed when the fib is drawn: RSI of the last closed candle of upRsiTF, and the fib size
 float rsiHtf = request.security(syminfo.tickerid, upRsiTF, ta.rsi(close, rsiLen)[1], lookahead=barmerge.lookahead_on)
 var bool okU = false
-if newFibU
-    okU := nz(rsiHtf) >= upRsiMin and math.abs(fZeroU - fLowU) / fZeroU * 100 >= minFib
-// only one fib on the chart: hide this one when the opposite fib is newer
-oppNewerU = showDown and not na(ownTD) and not stoppedD[1] and (na(ownTU) or ownTD > ownTU)
-if oppNewerU and array.size(fibLinesU) > 0
-    for l in fibLinesU
-        line.delete(l)
-    for lb in fibLabelsU
-        label.delete(lb)
-    array.clear(fibLinesU)
-    array.clear(fibLabelsU)
-    line.delete(phLineU)
-    label.delete(phLabelU)
-    label.delete(angLabelU)
-if newFibU and false
-    for l in fibLinesU
-        line.delete(l)
-    for lb in fibLabelsU
-        label.delete(lb)
-    array.clear(fibLinesU)
-    array.clear(fibLabelsU)
-    line.delete(phLineU)
-    label.delete(phLabelU)
-    for x in levelsU
-        y = fZeroU + (fLowU - fZeroU) * x
-        fibLinesU.push(line.new(fLowTU, y, time, y, xloc=xloc.bar_time, color=fibColU, extend=extend.right, force_overlay=true))
-        string tag = x == 0.0 ? "  دخول" : x == 0.5 or x == 0.65 ? "  تعزيز" : x == -1.1 ? "  جني (دخول واحد)" : x == -1.6 ? "  جني كامل" : ""
-        fibLabelsU.push(label.new(fLowTU, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag,
-             xloc=xloc.bar_time, style=label.style_label_lower_left, color=color.new(color.black, 100), textcolor=fibColU, size=size.normal, force_overlay=true))
-    // stop: $stopOff below level 1
-    float stopYU = fLowU - stopOff
-    fibLinesU.push(line.new(fLowTU, stopYU, time, stopYU, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
-    fibLabelsU.push(label.new(fLowTU, stopYU, "وقف (" + str.tostring(stopYU, format.mintick) + ")", xloc=xloc.bar_time,
-         style=label.style_label_upper_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
-    if showPH
-        phLineU  := line.new(fPHTU, fPHU, fBoTU, fPHU, xloc=xloc.bar_time, color=color.blue, style=line.style_dashed, force_overlay=true)
-        phLabelU := label.new(fPHTU + int((fBoTU - fPHTU) / 2), fPHU, "", xloc=xloc.bar_time,
-             style=label.style_label_down, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true)
 
-// stop hit (level 1 broken by the stop offset) -> remove this fib until a new one appears
+// finished fibs stay on the chart (history): thin lines from level 1 to the end, level numbers at the end
+var array<line>  hLines  = array.new<line>()
+var array<label> hLabels = array.new<label>()
+drawHist(float f0, float f1, int f1T, int endT, color col) =>
+    for x in array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
+        float y = f0 + (f1 - f0) * x
+        hLines.push(line.new(f1T, y, endT, y, xloc=xloc.bar_time, color=color.new(col, 40), force_overlay=true))
+        hLabels.push(label.new(endT, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")", xloc=xloc.bar_time,
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.new(col, 30), size=size.small, force_overlay=true))
+    while array.size(hLines) > 250
+        line.delete(array.shift(hLines))
+    while array.size(hLabels) > 250
+        label.delete(array.shift(hLabels))
+
+// UP management (the owner, 2 Jan 2027; backtest: the best of the variants tried):
+//   - entry at 0.5 on the return, add at 0.65, the trade closes when price touches -0.6
+//   - -0.6 touched before the entry: no trade, the fib ends
+//   - stop: $stopOff below level 1
+var bool inU = false
+var bool p1U = false
+var bool beU = false
 if newFibU
+    // the previous fib is replaced while still running: keep it in the history
+    if nz(fidU[1]) > 0 and not stoppedU and okU
+        drawHist(fZeroU[1], fLowU[1], fLowTU[1], time, fibColU)
+    okU      := nz(rsiHtf) >= upRsiMin and math.abs(fZeroU - fLowU) / fZeroU * 100 >= minFib
     stoppedU := false
-// remove the fib when the stop is hit OR the final target is reached
-// UP management (backtest, 2 Jan 2027): entry at 0.5 on the return, add at 0.65; after the entry, a touch of -0.6
-// moves the stop to the entry (0.5); everything closes at -1.1. -1.1 before the entry = no trade.
-var bool hit06U = false
-var bool inU    = false
-if newFibU
-    hit06U := false
-    inU    := false
-float yU05 = fZeroU + (fLowU - fZeroU) * 0.5
-if fidU > 0 and not stoppedU and not newFibU
-    if not inU and low <= yU05
-        inU := true
-    if inU and high >= fZeroU + (fZeroU - fLowU) * 0.6
-        hit06U := true
-stopLvlU = hit06U ? yU05 : fLowU - stopOff
-if fidU > 0 and not stoppedU and not newFibU and (low < stopLvlU or high >= fZeroU + (fZeroU - fLowU) * 1.1)
-    stoppedU := true
-    for l in fibLinesU
-        line.delete(l)
-    for lb in fibLabelsU
-        label.delete(lb)
-    array.clear(fibLinesU)
-    array.clear(fibLabelsU)
-    line.delete(phLineU)
-    label.delete(phLabelU)
-    label.delete(angLabelU)
-
-// قاع: from the return below level 0 until the break of level -0.6, قاع = the latest RSI low
-// before the break (shown only after -0.6 is broken). Price + RSI closing below it together ends the pattern.
-float zL06 = fZeroU + (fZeroU - fLowU) * 0.6
-bool  zX0  = ta.crossunder(low, fZeroU)   // start of the return: price dips below level 0
-var bool  zDone = false
-var int   zSB   = na
-var float zLow  = na
-var float zR    = na
-var int   zT    = na
-if newFibU
-    zDone := false
-    zSB   := bar_index
-    zLow  := na
-    zR    := na
-    zT    := na
-if fidU > 0 and not stoppedU and not zDone
-    if zX0
-        zSB := bar_index       // new return below 0: the count starts again (the dip candle is included)
-    if high >= zL06
-        zDone := true          // -0.6 broken: take the latest RSI low in the range
-        int zk = f_lastRsiLow(rs, bar_index - nz(zSB, bar_index), rsiPiv)
-        zLow := low[zk]
-        zR   := rs[zk]
-        zT   := time[zk]
-if fidU > 0 and not stoppedU and zDone and close < zLow and rs < zR
-    stoppedU := true           // قاع broken by price and RSI together: pattern finished
-var line  zLine = na
-var label zLbl  = na
-if barstate.islast
-    line.delete(zLine)
-    label.delete(zLbl)
-    if fidU > 0 and not stoppedU and zDone and not na(zT)
-        zLine := line.new(zT, zLow, time, zLow, xloc=xloc.bar_time, color=fibColU, style=line.style_dashed, width=2, extend=extend.right, force_overlay=true)
-        zLbl  := label.new(zT, zLow, "قاع", xloc=xloc.bar_time, style=label.style_label_up, color=color.new(fibColU, 0), textcolor=color.white, size=size.small, force_overlay=true)
+    inU      := false
+    p1U      := false
+    beU      := false
+else if fidU > 0 and not stoppedU
+    float rgU  = fZeroU - fLowU
+    float u05  = fZeroU - rgU * 0.5
+    float u06  = fZeroU + rgU * 0.6
+    float stpU = fLowU - stopOff
+    bool  endU = false
+    if low < stpU
+        endU := true                   // stop hit
+    else if not inU
+        if low <= u05
+            inU := true                // entry on the return to 0.5
+        else if high >= u06
+            endU := true               // -0.6 before the entry: no trade
+    else if high >= u06
+        endU := true                   // trade closed at -0.6
+    if endU
+        stoppedU := true
+        if okU
+            drawHist(fZeroU, fLowU, fLowTU, time, fibColU)
 
 // ————————————————————————————————————————————————————————————
-// DOWN fib
+// DOWN fib (managed in the engine)
 // ————————————————————————————————————————————————————————————
-var array<line>  fibLinesD  = array.new<line>()
-var array<label> fibLabelsD = array.new<label>()
-var line  phLineD   = na
-var label phLabelD  = na
-var label angLabelD = na
-
-levelsD  = array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
-
-newFibD = fidD > 0 and fidD != nz(fidD[1])
-// only one fib on the chart: hide this one when the opposite fib is newer
-oppNewerD = not na(ownTU) and not stoppedU[1] and (na(ownTD) or ownTU > ownTD)
-if oppNewerD and array.size(fibLinesD) > 0
-    for l in fibLinesD
-        line.delete(l)
-    for lb in fibLabelsD
-        label.delete(lb)
-    array.clear(fibLinesD)
-    array.clear(fibLabelsD)
-    line.delete(phLineD)
-    label.delete(phLabelD)
-    label.delete(angLabelD)
-if newFibD and false
-    for l in fibLinesD
-        line.delete(l)
-    for lb in fibLabelsD
-        label.delete(lb)
-    array.clear(fibLinesD)
-    array.clear(fibLabelsD)
-    line.delete(phLineD)
-    label.delete(phLabelD)
-    for x in levelsD
-        y = fZeroD + (fLowD - fZeroD) * x
-        fibLinesD.push(line.new(fLowTD, y, time, y, xloc=xloc.bar_time, color=fibColD, extend=extend.right, force_overlay=true))
-        fibLabelsD.push(label.new(fLowTD, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")",
-             xloc=xloc.bar_time, style=label.style_label_upper_left, color=color.new(color.black, 100), textcolor=fibColD, size=size.normal, force_overlay=true))
-    if showPH
-        phLineD  := line.new(fPHTD, fPHD, fBoTD, fPHD, xloc=xloc.bar_time, color=color.blue, style=line.style_dashed, force_overlay=true)
-        phLabelD := label.new(fPHTD + int((fBoTD - fPHTD) / 2), fPHD, "", xloc=xloc.bar_time,
-             style=label.style_label_up, color=color.new(color.black, 100), textcolor=color.blue, size=size.normal, force_overlay=true)
-
-// stop hit (level 1 broken by the stop offset) -> remove this fib until a new one appears
 if newFibD
     stoppedD := false
-// remove the fib when the stop is hit OR the final target is reached
-if fidD > 0 and not stoppedD and not newFibD and not liveDr
+else if fidD > 0 and not stoppedD and not liveDr
     stoppedD := true
-    for l in fibLinesD
-        line.delete(l)
-    for lb in fibLabelsD
-        label.delete(lb)
-    array.clear(fibLinesD)
-    array.clear(fibLabelsD)
-    line.delete(phLineD)
-    label.delete(phLabelD)
-    label.delete(angLabelD)
+    if showDown
+        drawHist(fZeroD, fLowD, fLowTD, time, fibColD)
 
 // ————————————————————————————————————————————————————————————
-// Draw the active fib on the LAST bar only (so a fib hidden earlier can come back)
+// Draw the active fib on the LAST bar only
 // ————————————————————————————————————————————————————————————
 var array<line>  fLinesAll  = array.new<line>()
 var array<label> fLabelsAll = array.new<label>()
-drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved, bool p1 = false, bool be = false) =>
-    // DOWN: entry at 0.5 on the return, add at 0.65, the trade is closed at -0.6 (the lower levels stay drawn, no labels)
+drawFib(float f0, float f1, int f1T, color col, bool up, bool p1, bool be) =>
+    // entry at 0.5 on the return, add at 0.65 (not in path 1), close at -0.6 (or -1.1 in path 1)
     for x in array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
         float y = f0 + (f1 - f0) * x
-        string tag = up ? (x == 0.5 ? "  دخول" : x == 0.65 and not moved ? "  تعزيز" : x == -1.1 ? "  جني" : "") :
-             (x == 0.5 ? "  دخول" : x == 0.65 and not p1 ? "  تعزيز" : x == (p1 ? -1.1 : -0.6) ? "  إغلاق" : "")
+        string tag = x == 0.5 ? "  دخول" : x == 0.65 and not p1 ? "  تعزيز" : x == (p1 ? -1.1 : -0.6) ? "  إغلاق" : ""
         fLinesAll.push(line.new(f1T, y, time, y, xloc=xloc.bar_time, color=col, extend=extend.right, force_overlay=true))
         fLabelsAll.push(label.new(time, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag, xloc=xloc.bar_time,
              style=label.style_label_left, color=color.new(color.black, 100), textcolor=col, size=size.normal, force_overlay=true))
-    float stopY = moved ? f0 + (f1 - f0) * 0.5 : up ? f1 - stopOff : be ? (f0 + (f1 - f0) * 0.5) * (1 - 0.002) : f1 + stopOff
+    float e05   = f0 + (f1 - f0) * 0.5
+    float stopY = be ? e05 * (up ? 1 + 0.002 : 1 - 0.002) : up ? f1 - stopOff : f1 + stopOff
     fLinesAll.push(line.new(f1T, stopY, time, stopY, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
-    fLabelsAll.push(label.new(time, stopY, (moved or be ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
+    fLabelsAll.push(label.new(time, stopY, (be ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
          style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
 
 if barstate.islast
@@ -574,6 +465,6 @@ if barstate.islast
     bool showU = upAct and (not dnAct or nz(ownTU) >= nz(ownTD))
     bool showD = dnAct and not showU
     if showU
-        drawFib(fZeroU, fLowU, fLowTU, fBoTU, fibColU, true, hit06U)
+        drawFib(fZeroU, fLowU, fLowTU, fibColU, true, p1U, beU)
     if showD
-        drawFib(fZeroD, fLowD, fLowTD, fBoTD, fibColD, false, false, p1D, beD)
+        drawFib(fZeroD, fLowD, fLowTD, fibColD, false, p1D, beD)
