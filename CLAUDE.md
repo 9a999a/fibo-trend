@@ -13,22 +13,13 @@ Symbol: **BTCUSDT.P** (Binance perpetual). Calculation timeframe: **13 minutes**
 - Before saying an edit works, **check it on the real chart** in TradingView Desktop (screenshot, data window values).
 - Don't run Claude Code with `--dangerously-skip-permissions`.
 
-## Current UP rules (as implemented in pine/BTC-ALL.pine)
-Nothing is drawn on the chart before steps 1 to 3 are complete. Each new start erases the previous one.
-
-1. **قاع (structure low):** an RSI pivot low (`rsiPiv` = 5) that coincides with a price low within ±`matchTol` (2) candles.
-2. **قمة:** set only **after the قاع is broken by both price and RSI**. It is the highest high between the قاع and the break.
-   - It is kept through lower-low breaks in the same falling leg.
-   - A new leg starts when a higher low forms.
-   - While a fib is running, pullbacks do not start a new قمة.
-3. **Step 1:** **one candle closes above the قمة**, and RSI closes above its value at the قمة.
-4. **Step 2 (draw the fib)** as soon as step 1 completes (no moving averages):
-   - **Level 1** = lowest low between the قمة and the breakout.
-   - **Level 0** = the **close** of the breakout candle.
-   - Levels: 1 / 0.65 / 0.5 / 0 / -0.6 / -1.1 / -1.6 / -1.9.
-   - Labels: 0.5 = "دخول", 0.65 = "تعزيز", -1.1 = "جني".
-   - Stop = $1 below level 1.
-5. **Filters (backtest, 2 Jan 2027):** the fib is shown only if the RSI of the last closed 4h candle (`upRsiTF`) is ≥ 50 (`upRsiMin`) and the fib size ≥ `minFib` % (default 0 = off). The engine still runs every fib, so the قمة/قاع sequence is unchanged.
+## Current UP rules (the mirror of DOWN; the owner, 2 Jan 2027)
+1. **Positive divergence:** 2nd low = price pivot low (`divPiv` = 5 each side); 1st low = any earlier pivot low within `divMax` (200) candles with a higher price and a lower RSI (bottom of the RSI bar); the RSI line between the two lows is not cut by the RSI close of any candle in between. Nearest 1st low wins.
+2. **التأكيد (confirmation)** = the candle with the highest high between the two lows, with its RSI (top of its RSI bar).
+3. **Break** = price wick above the confirmation high and RSI wick above its RSI, any candles after the 2nd low, any order. Price below the 2nd low − stopOff before the break cancels the setup. Each new confirmed setup replaces the previous fib.
+4. **Fib:** level 1 = the 2nd low (stop $1 below), **level 0 = the confirmation high**. Levels 1 / 0.65 / 0.5 / 0 / -0.6 / -1.1 / -1.6 / -1.9. Labels: 0.5 = "دخول", 0.65 = "تعزيز", -1.1 = "جني". Level numbers are written on the right, at the last candle.
+5. **Filters:** 4h RSI filter (`upRsiTF`, `upRsiMin`) default **off** (0): on the new base it made the 2025-26 test lose (PF 0.43). `minFib` default 0 = off.
+- Owner's example (2h, 17 Dec 2026): level 1 = 42,488.8, level 0 = 46,168.9.
 
 ## Trade management (UP)
 - Entry at **0.5** on the return. Add ("تعزيز") at 0.65.

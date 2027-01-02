@@ -23,10 +23,10 @@ matchTol = input.int(2, "قاع: price low within ± candles of the RSI low", mi
 rsiPiv  = input.int(5, "قاع from RSI: swing candles each side", minval=1, group="Fibo",
      tooltip="The قاع is the last RSI swing low (RSI pivot).")
 showPH  = input.bool(true, "Show previous high line", group="Fibo")
-divPiv  = input.int(5, "DOWN divergence: swing candles each side of a high", minval=1, group="Fibo")
-divMax  = input.int(200, "DOWN divergence: max candles between the two highs", minval=10, group="Fibo")
+divPiv  = input.int(5, "Divergence: swing candles each side of a high / low", minval=1, group="Fibo")
+divMax  = input.int(200, "Divergence: max candles between the two highs / lows", minval=10, group="Fibo")
 upRsiTF  = input.timeframe("240", "UP filter: RSI timeframe", group="Fibo")
-upRsiMin = input.float(50, "UP filter: that RSI must be at least", minval=0, maxval=100, group="Fibo",
+upRsiMin = input.float(0, "UP filter: that RSI must be at least (0 = off)", minval=0, maxval=100, group="Fibo",
      tooltip="The UP fib is shown only if the RSI of the last closed candle of this timeframe is at least this value when the fib is drawn.")
 minFib   = input.float(0, "Min fib size % (0 = off)", minval=0, step=0.1, group="Fibo",
      tooltip="Distance between level 1 and level 0 as a % of price. Smaller fibs are not shown.")
@@ -103,213 +103,102 @@ f_lastRsiLow(float r, int n, int piv) =>
     nz(found, lowK)
 
 f_engineU() =>
-    rsiV      = ta.rsi(close, rsiLen)
+    // UP = the mirror of DOWN (the owner, 2 Jan 2027):
+    //   a) positive divergence: the 2nd low is a price pivot low (divPiv candles each side); the 1st low is any
+    //      earlier pivot low within divMax candles with a HIGHER price and a LOWER RSI (bottom of the RSI bar);
+    //      the RSI line between the two lows is not cut by the RSI close of any candle in between. Nearest 1st low.
+    //   b) confirmation (التأكيد) = the candle with the highest high between the two lows, with its RSI (top of its RSI bar)
+    //   c) break = a price wick above the confirmation high AND an RSI wick above its RSI, any candles after the
+    //      2nd low, any order; price below the 2nd low (- stopOff) before the break cancels the setup
+    //   d) fib: level 1 = the 2nd low, level 0 = the confirmation high
+    //   e) each new confirmed setup replaces the previous fib (the owner's 2h example, 17 Dec 2026: 42,488.8 / 46,168.9)
+    rsiV = ta.rsi(close, rsiLen)
+    rTop = math.max(nz(rsiV[1], rsiV), rsiV, nz(ta.rsi(high, rsiLen), rsiV))
+    rBot = math.min(nz(rsiV[1], rsiV), rsiV, nz(ta.rsi(low, rsiLen), rsiV))
 
-    // 3. Previous high ("قمة") / previous low ("قاع") — same rule as the Swing H/L indicator
-    //    (leg transitions): a high is recorded when the high N candles ago is above every high after it
-    float upperS = ta.highest(high, swLen)
-    float lowerS = ta.lowest(low, swLen)
-    var int legState = 0
-    int legPrior = legState
-    if barstate.isconfirmed
-        if high[swLen] > upperS
-            legState := 0
-        else if low[swLen] < lowerS
-            legState := 1
-    bool legChanged = legState != legPrior
-    var float lastPL  = na
-    var float lastPLR = na
-    var int   lastPLT = na
-    var float lastPH  = na
-    var float lastPHR = na
-    var int   lastPHT = na
-    if legChanged and legState == 0
-        lastPH  := high[swLen]
-        lastPHR := rsiV[swLen]
-        lastPHT := time[swLen]
-    if legChanged and legState == 1
-        lastPL  := low[swLen]
-        lastPLR := rsiV[swLen]
-        lastPLT := time[swLen]
+    var float qHigh = na
+    var float qR    = na
+    var int   qT    = na
+    var float qBot  = na
+    var int   qBotT = na
+    var bool  qPx   = false
+    var bool  qRs   = false
 
-    // 4. Up scenario — the market gives the signals, nothing is guessed:
-    //    a) قاع = the last RSI swing low (RSI pivot); its price low and RSI value are kept
-    //    b) قمة = set only AFTER that قاع is broken by BOTH price and RSI:
-    //       the highest high between the قاع and the break (with its RSI value)
-    //    c) Step 1 = price breaks the قمة (two green candles closing above) AND RSI closes above its قمة value
-    //    d) Step 2 = draw the fib: level 1 = lowest low between the قمة and the breakout, level 0 = breakout close
-    float rplRaw = ta.pivotlow(rsiV, rsiPiv, rsiPiv)
-    // the RSI low counts only if price also makes its low there:
-    // the lowest price of the whole pivot window sits within ±matchTol candles of the RSI low
-    float pxWin = ta.lowest(low, 2 * rsiPiv + 1)
-    float pxNear = na
-    int   pxNearOff = na
-    for k = math.max(0, rsiPiv - matchTol) to rsiPiv + matchTol
-        if na(pxNear) or low[k] < pxNear
-            pxNear := low[k]
-            pxNearOff := k
-    bool pxMatch = not na(pxNear) and pxNear <= pxWin
-    float rpl = pxMatch ? rplRaw : na
-    var float cL   = na    // current قاع (price)
-    var float cLR  = na    // RSI at the قاع
-    var int   cLT  = na
-    var bool  cLPx = false
-    var bool  cLR2 = false
-    var float rHi  = na    // highest high since the قاع (candidate قمة, not shown)
-    var float rHiR = na
-    var int   rHiT = na
-    var int   rHiB = na
-    // a HIGHER low (new قاع above the previous unbroken قاع) ends the current down leg:
-    // the next قاع break will then set a NEW قمة. Inside one falling leg (lower lows only) the قمة is kept.
-    var bool  newLeg = true
-    if not na(rpl) and not na(cL) and pxNear > cL
-        newLeg := true
-    if not na(rpl)
-        cL   := pxNear
-        cLR  := rpl
-        cLT  := time[rsiPiv]
-        cLPx := false
-        cLR2 := false
-        rHi  := na
-        for i = rsiPiv to 0
-            if na(rHi) or high[i] > rHi
-                rHi  := high[i]
-                rHiR := rsiV[i]
-                rHiT := time[i]
-                rHiB := bar_index - i
-    else if not na(cL) and (na(rHi) or high > rHi)
-        rHi  := high
-        rHiR := rsiV
-        rHiT := time
-        rHiB := bar_index
+    var array<int>   pvB = array.new<int>()
+    var array<float> pvL = array.new<float>()
+    var array<float> pvR = array.new<float>()
+    float pl = ta.pivotlow(low, divPiv, divPiv)
+    if not na(pl)
+        int   b2 = bar_index - divPiv
+        float l2 = low[divPiv]
+        float r2 = rBot[divPiv]
+        int   b1 = na
+        int n = array.size(pvB)
+        if n > 0
+            for i = n - 1 to 0
+                int   cb = array.get(pvB, i)
+                if b2 - cb > divMax
+                    break
+                float cl = array.get(pvL, i)
+                float cr = array.get(pvR, i)
+                if l2 < cl and r2 > cr and b2 - cb >= 2
+                    bool clear = true
+                    for k = cb + 1 to b2 - 1
+                        int   o = bar_index - k
+                        float f = float(k - cb) / (b2 - cb)
+                        if rsiV[o] < cr + (r2 - cr) * f
+                            clear := false
+                            break
+                    if clear
+                        b1 := cb
+                        break
+        array.push(pvB, b2)
+        array.push(pvL, l2)
+        array.push(pvR, r2)
+        if array.size(pvB) > 60
+            array.shift(pvB)
+            array.shift(pvL)
+            array.shift(pvR)
+        if not na(b1)
+            qHigh := na
+            for k = b1 + 1 to b2 - 1
+                int o = bar_index - k
+                if na(qHigh) or high[o] > qHigh
+                    qHigh := high[o]
+                    qR    := rTop[o]
+                    qT    := time[o]
+            qBot  := l2
+            qBotT := time[divPiv]
+            qPx   := false
+            qRs   := false
+            if not na(qHigh) and divPiv > 1
+                for o = divPiv - 1 to 1
+                    qPx := qPx or high[o] > qHigh
+                    qRs := qRs or rTop[o] > qR
 
-    // is the last UP fib still running? (stop not hit and final target not reached)
-    var bool fibLive = false
-    var float lvF0 = na
-    var float lvF1 = na
-    var bool lvHit06 = false
-    if fibLive and high >= lvF0 + (lvF0 - lvF1) * 0.6
-        lvHit06 := true
-    float lvStop = lvHit06 ? lvF0 : lvF1 - stopOff
-    if fibLive and (low < lvStop or high >= lvF0 + (lvF0 - lvF1) * 1.6)
-        fibLive := false
-    // قاع between the return-break above 0 and the break of -0.6; a break of it by price + RSI ends the pattern
-    bool eX0 = ta.crossunder(low, nz(lvF0))   // start of the return: price dips below level 0
-    var bool  eDone = false
-    var int   eSB   = na
-    var float eLow  = na
-    var float eR    = na
-    if fibLive and not eDone
-        if eX0
-            eSB := bar_index
-        if high >= lvF0 + (lvF0 - lvF1) * 0.6
-            eDone := true
-            int ek = f_lastRsiLow(rsiV, bar_index - nz(eSB, bar_index), rsiPiv)
-            eLow := low[ek]
-            eR   := rsiV[ek]
-    if fibLive and eDone and close < eLow and rsiV < eR
-        fibLive := false
-
-    // قمة confirmed by the break of the قاع (price + RSI, whichever second)
-    var float sPH   = na
-    var float sPHR  = na
-    var int   sPHT  = na
-    var int   sPHB  = na
-    var bool  st1Px = false
-    var bool  st1R  = false
-    var float sBo   = na
-    var int   sBoT  = na
-    var float sLow  = na
-    var int   sLowB = na
-    var int   sLowT = na
-    var bool  sUsed = false
-    if not na(cL) and not fibLive
-        cLPx := cLPx or close < cL
-        cLR2 := cLR2 or rsiV < cLR
-        bool takeNew = na(sPH) or newLeg or not na(sBo) or sUsed
-        if cLPx and cLR2 and not na(rHi) and not takeNew
-            cL := na          // same falling leg: keep the قمة, wait for the next RSI low
-        else if cLPx and cLR2 and not na(rHi)
-            newLeg := false
-            sPH   := rHi
-            sPHR  := rHiR
-            sPHT  := rHiT
-            sPHB  := rHiB
-            st1Px := false
-            st1R  := false
-            sBo   := na
-            sUsed := false
-            sLow  := na
-            for i = 0 to math.min(bar_index - sPHB, 4900)
-                if na(sLow) or low[i] < sLow
-                    sLow  := low[i]
-                    sLowB := bar_index - i
-                    sLowT := time[i]
-            cL := na          // wait for the next RSI low
-
-    // lowest low since the قمة, until step 1 completes
-    if not na(sPH) and na(sBo) and time > sPHT and (na(sLow) or low < sLow)
-        sLow  := low
-        sLowB := bar_index
-        sLowT := time
-    // step 1: price AND RSI break the قمة
-    if not na(sPH) and na(sBo)
-        st1Px := st1Px or close > sPH
-        st1R  := st1R or rsiV > sPHR
-        if st1Px and st1R
-            sBo  := close
-            sBoT := time
-
-    // 5. Draw the fib as soon as step 1 completes (one fib per قمة)
     var int   fid   = 0
     var int   ownT  = na
-    var float fLow  = na     // level 1
-    var int   fLowB = na
+    var float fLow  = na     // level 1 (the 2nd low of the divergence)
     var int   fLowT = na
-    var float fZero = na     // level 0
+    var float fZero = na     // level 0 (the confirmation high)
     var int   fBoT  = na
-    var float fPH   = na     // the broken قمة
+    var float fPH   = na
     var int   fPHT  = na
-    if not na(sBo) and not sUsed
-        sUsed := true
-        fid   += 1
-        ownT  := time
-        fLow  := sLow
-        fLowB := sLowB
-        fLowT := sLowT
-        fZero := close    // level 0 = close of the candle where all conditions are met
-        fibLive := true
-        lvHit06 := false
-        eDone := false
-        eSB   := bar_index
-        eLow  := na
-        eR    := na
-        lvF0 := close
-        lvF1 := sLow
-        fBoT  := sBoT
-        fPH   := sPH
-        fPHT  := sPHT
-
-    // Opposite scenario (down) - same rules, only to know which fib is the latest
-    var float oHigh = na
-    var float oPL   = na
-    var int   oPLT  = na
-    var bool  oBd   = false
-    var bool  oUsed = false
-    var int   oppT  = na
-    if not na(lastPLT) and lastPLT != nz(oPLT, -1)
-        oPL   := lastPL
-        oPLT  := lastPLT
-        oHigh := na
-        oBd   := false
-        oUsed := false
-    if not na(oPL) and not oBd and time > oPLT and (na(oHigh) or high > oHigh)
-        oHigh := high
-    if not na(oPL) and not na(oHigh) and not oBd and dn2(oPL) and rsiV < lastPLR
-        oBd := true
-    if oBd and not oUsed
-        oUsed := true
-        oppT  := time
+    if not na(qHigh) and low < qBot - stopOff
+        qHigh := na
+    if not na(qHigh)
+        qPx := qPx or high > qHigh
+        qRs := qRs or rTop > qR
+        if qPx and qRs
+            fid   += 1
+            ownT  := time
+            fLow  := qBot
+            fLowT := qBotT
+            fZero := qHigh
+            fBoT  := time
+            fPH   := qHigh
+            fPHT  := qT
+            qHigh := na
 
     [fid, fLow, fLowT, fZero, fBoT, fPH, fPHT, ownT]
 
@@ -666,12 +555,12 @@ drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved, bo
         string tag = up ? (x == 0.5 ? "  دخول" : x == 0.65 and not moved ? "  تعزيز" : x == -1.1 ? "  جني" : "") :
              (x == 0.5 ? "  دخول" : x == 0.65 and not p1 ? "  تعزيز" : x == (p1 ? -1.1 : -0.6) ? "  إغلاق" : "")
         fLinesAll.push(line.new(f1T, y, time, y, xloc=xloc.bar_time, color=col, extend=extend.right, force_overlay=true))
-        fLabelsAll.push(label.new(f1T, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag, xloc=xloc.bar_time,
-             style=up ? label.style_label_lower_left : label.style_label_upper_left, color=color.new(color.black, 100), textcolor=col, size=size.normal, force_overlay=true))
+        fLabelsAll.push(label.new(time, y, str.tostring(x) + " (" + str.tostring(y, format.mintick) + ")" + tag, xloc=xloc.bar_time,
+             style=label.style_label_left, color=color.new(color.black, 100), textcolor=col, size=size.normal, force_overlay=true))
     float stopY = moved ? f0 + (f1 - f0) * 0.5 : up ? f1 - stopOff : be ? (f0 + (f1 - f0) * 0.5) * (1 - 0.002) : f1 + stopOff
     fLinesAll.push(line.new(f1T, stopY, time, stopY, xloc=xloc.bar_time, color=color.red, width=2, extend=extend.right, force_overlay=true))
-    fLabelsAll.push(label.new(f1T, stopY, (moved or be ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
-         style=up ? label.style_label_upper_left : label.style_label_lower_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
+    fLabelsAll.push(label.new(time, stopY, (moved or be ? "وقف على الدخول (" : "وقف (") + str.tostring(stopY, format.mintick) + ")", xloc=xloc.bar_time,
+         style=label.style_label_left, color=color.new(color.black, 100), textcolor=color.red, size=size.normal, force_overlay=true))
 
 if barstate.islast
     for l in fLinesAll
