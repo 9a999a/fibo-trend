@@ -606,8 +606,8 @@ if fidD > 0 and not stoppedD and not newFibD and (high > fLowD + stopOff or low 
 var array<line>  fLinesAll  = array.new<line>()
 var array<label> fLabelsAll = array.new<label>()
 drawFib(float f0, float f1, int f1T, int f0T, color col, bool up, bool moved) =>
-    // DOWN: entry at 0.5 on the return, add at 0.65, the trade is closed at -0.6 (no levels below it)
-    for x in (up ? array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9) : array.from(1.0, 0.65, 0.5, 0.0, -0.6))
+    // DOWN: entry at 0.5 on the return, add at 0.65, the trade is closed at -0.6 (the lower levels stay drawn, no labels)
+    for x in array.from(1.0, 0.65, 0.5, 0.0, -0.6, -1.1, -1.6, -1.9)
         float y = f0 + (f1 - f0) * x
         string tag = up ? (x == 0.0 ? "  دخول" : x == 0.65 and not moved ? "  تعزيز" : x == -1.1 ? "  جني (دخول واحد)" : x == -1.6 ? "  جني كامل" : "") :
              (x == 0.5 ? "  دخول" : x == 0.65 ? "  تعزيز" : x == -0.6 ? "  إغلاق" : "")
