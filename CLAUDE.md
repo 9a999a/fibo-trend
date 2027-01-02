@@ -53,6 +53,13 @@ On BTCUSDT.P 13m, 23 Nov 2026:
 
 Read the real candle and RSI values around that time from the chart's data window, find why `f_lastRsiLow` (chart-side block near "قاع: from the return below level 0") picks the other candle, and fix only that. Then show the owner a screenshot.
 
+## DOWN rules (agreed with the owner, 2 Jan 2027)
+- Negative divergence: 2nd high = price pivot high (`divPiv` = 5 each side); 1st high = any earlier pivot high within `divMax` candles with lower price and higher RSI; the line between the two highs is not cut by any candle (price highs, RSI bar tops). Nearest 1st high wins.
+- قاع = the candle with the lowest low between the two highs, with its RSI (bottom of its RSI bar).
+- Break = price wick below the قاع low and RSI wick below the قاع RSI, any candles after the 2nd high, any order, no distance limit. Confirmed on the candle that completes both.
+- Fib: level 1 = the 2nd high (stop $1 above), level 0 = low of the confirmation candle. Levels 1 / 0.65 / 0.5 / 0 / -0.6. Labels: 0.5 = "دخول" (on the return), 0.65 = "تعزيز", -0.6 = "إغلاق". The trade closes and the fib ends at -0.6.
+- No moving averages anywhere in BTC-ALL (angle condition, orange/red lines and angle numbers removed for UP and DOWN). UP draws the fib as soon as step 1 completes.
+- RSI pane: smoothing is display only (`rs_smooth`, default 3); calculations use the normal RSI.
+
 ## Later
-- The DOWN side of BTC-ALL still uses the old rules. Mirror the UP rules **only after the owner confirms UP is correct**.
 - After that: paper trading, then a backtest version, then alerts.
