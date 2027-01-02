@@ -22,22 +22,23 @@ Nothing is drawn on the chart before steps 1 to 3 are complete. Each new start e
    - A new leg starts when a higher low forms.
    - While a fib is running, pullbacks do not start a new قمة.
 3. **Step 1:** **one candle closes above the قمة**, and RSI closes above its value at the قمة.
-4. **Step 2:** the orange EMA50 angle is above 3° for 2 candles.
-5. **Step 3 (draw the fib):**
+4. **Step 2 (draw the fib)** as soon as step 1 completes (no moving averages):
    - **Level 1** = lowest low between the قمة and the breakout.
-   - **Level 0** = the **close** of the candle where all conditions are met.
+   - **Level 0** = the **close** of the breakout candle.
    - Levels: 1 / 0.65 / 0.5 / 0 / -0.6 / -1.1 / -1.6 / -1.9.
-   - Labels: 0 = "دخول", 0.65 = "تعزيز", -1.1 = "جني (دخول واحد)", -1.6 = "جني كامل".
+   - Labels: 0.5 = "دخول", 0.65 = "تعزيز", -1.1 = "جني".
    - Stop = $1 below level 1.
+5. **Filters (backtest, 2 Jan 2027):** the fib is shown only if the RSI of the last closed 4h candle (`upRsiTF`) is ≥ 50 (`upRsiMin`) and the fib size ≥ `minFib` % (default 0 = off). The engine still runs every fib, so the قمة/قاع sequence is unchanged.
 
-## Trade management
-- Entry at level 0 on a pullback. Add ("تعزيز") at 0.65.
-- When price **touches -0.6**, the stop moves to level 0 ("وقف على الدخول"), the "تعزيز" label disappears, and there are no more adds.
-- One entry: take profit at -1.1. Two entries: the first at -1.1, the rest at -1.6.
+## Trade management (UP)
+- Entry at **0.5** on the return. Add ("تعزيز") at 0.65.
+- After the entry, when price **touches -0.6**, the stop moves to the entry (0.5, "وقف على الدخول"), the "تعزيز" label disappears.
+- Everything closes at **-1.1**. If price reaches -1.1 before the entry, there is no trade and the fib ends.
+- DOWN fibs are hidden by default (`showDown` = off): the DOWN side lost in every backtest.
 
 ## The fib ends (and disappears) when
-- The stop is hit (below level 1, or below level 0 after -0.6), or
-- Price reaches -1.6, or
+- The stop is hit (below level 1, or below the entry 0.5 after -0.6), or
+- Price reaches -1.1, or
 - After -0.6: the **"قاع" line** is broken: price closes below it **and** RSI closes below its value there **on the same candle**.
 
 ## "قاع" line inside the fib
