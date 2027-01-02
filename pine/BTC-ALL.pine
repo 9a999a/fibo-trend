@@ -312,8 +312,10 @@ f_engineU() =>
 f_engineD() =>
     // DOWN (agreed with the owner, 2 Jan 2027):
     //   a) negative divergence: the 2nd high is a price pivot high (divPiv candles each side); the 1st high is any
-    //      earlier pivot high within divMax candles with a LOWER price and a HIGHER RSI; the straight line between
-    //      the two highs is not cut by any candle in between, on price (highs) or on RSI (top of the RSI bar).
+    //      earlier pivot high within divMax candles with a LOWER price and a HIGHER RSI (top of the RSI bar);
+    //      the RSI line between the two highs is not cut by the RSI of any candle in between (its close, because the
+    //      RSI bar next to a peak opens at the peak). Price only needs the higher high (the owner's own line on the
+    //      chart crosses candles, 2 Jan 2027).
     //      The nearest such 1st high is taken (the latest divergence).
     //   b) قاع = the candle with the lowest low between the two highs, with its RSI (bottom of its RSI bar)
     //   c) break = a price wick below the قاع low AND an RSI wick below the قاع RSI, on any candles after the
@@ -364,7 +366,7 @@ f_engineD() =>
                     for k = cb + 1 to b2 - 1
                         int   o  = bar_index - k
                         float f  = float(k - cb) / (b2 - cb)
-                        if high[o] > ch + (h2 - ch) * f or rTop[o] > cr + (r2 - cr) * f
+                        if rsiV[o] > cr + (r2 - cr) * f
                             clear := false
                             break
                     if clear
